@@ -1,0 +1,1 @@
+DIRECTORY_RECORD_NAME = ".YouTubeUploadDirectoryRecord.json"

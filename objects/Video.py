@@ -1,0 +1,204 @@
+import os
+import hashlib
+from pathlib import Path
+from datetime import datetime
+from typing import Union, Dict, Any
+
+from enums.YoutubeCategory import YouTubeCategory
+from enums.VideoStatus import VideoStatus
+
+from enums.YoutubePrivacySetting import YoutubePrivacySetting
+from objects.Context import Context
+
+
+class Video:
+
+    @staticmethod
+    def compute_file_hash(file_path: Union[str, Path]) -> str:
+        """
+        Compute SHA256 hash of a file to create a unique video GUID
+        
+        Args:
+            file_path: Path to the video file
+            
+        Returns:
+            SHA256 hash string (64 hex characters)
+        """
+        sha256_hash = hashlib.sha256()
+        
+        # Read file in chunks to handle large video files efficiently
+        with open(file_path, "rb") as f:
+            # Read in 8KB chunks
+            for byte_block in iter(lambda: f.read(8192), b""):
+                sha256_hash.update(byte_block)
+        
+        return sha256_hash.hexdigest()
+
+
+    def __init__(self, video_path : Union[Path, str], context : Context) -> None:
+
+        # Save context
+        self._context = context
+
+        # Check if record is already tracked (returns None if not)
+        video_json = context.directory_record_service.get_video_json_by_path(video_path)
+
+        if video_json == None:
+            # Create new record
+
+            # Original video data
+            self.original_path : Path = video_path
+            self.filename = os.path.basename(str(self.original_path))
+            self.filesize = os.path.getsize(str(self.original_path)) // 1024 if os.path.exists(str(self.original_path)) else 0
+            self.original_creation_date = datetime.fromtimestamp(os.path.getctime(str(self.original_path))).isoformat() if os.path.exists(str(self.original_path)) else ""
+
+            # Initialize Youtube video data with None
+            self.youtube_url = None
+            self.youtube_video_id = None
+            self.upload_date = None
+            self.youtube_title = None
+            self.youtube_description = None
+            self.channel_id = None
+            self.channel_title = None
+            self.category_id = None
+            self.privacy_status = None
+
+            # synthetic features
+            self.status : VideoStatus = VideoStatus.NOT_UPLOADED
+            self.video_guid = self.compute_file_hash(self.original_path) # Unique identifier
+
+            # Save
+            self.save()
+
+        else:
+            # Load in record
+            self._populate_from_dict(video_json)
+    
+
+    def is_uploaded(self) -> bool:
+
+        if self.status == VideoStatus.UNPROCESSED or self.status == VideoStatus.UNKNOWN or self.status == VideoStatus.NOT_UPLOADED:
+            return False
+        else:
+            return True
+
+    def save(self) -> bool:
+        """ Save this video's data to DirectoryRecordService """
+
+        result = self._context.directory_record_service.update_record(self)
+        return result
+
+    
+    def _populate_from_dict(self, data: Dict[str, Any]) -> None:
+        """
+        Unified method to populate instance fields from dictionary
+        
+        Args:
+            data: Dictionary containing all upload data
+        """
+
+        # Unique identifier
+        self.video_guid = data.get('video_guid', "")
+        
+        # Original video data
+        self.original_path = data.get('original_path', "")
+        self.filename = data.get('filename', "")
+        self.filesize = data.get('filesize', "")  # kb
+        self.original_creation_date = data.get('original_creation_date', "")
+
+        # Youtube video data
+        self.youtube_url = data.get('youtube_url', "")
+        self.youtube_video_id = data.get('youtube_video_id', "")
+        self.upload_date = data.get('upload_date', "")
+        self.youtube_title = data.get('youtube_title', "")
+        self.youtube_description = data.get('youtube_description', "")
+        self.channel_id = data.get('channel_id', "")
+        self.channel_title = data.get('channel_title', "")
+        self.category_id = data.get('category_id', "")
+        self.privacy_status = data.get('privacy_status', "")
+
+        # Synthetic features
+        status_value = data.get('status', VideoStatus.UPLOADED.value)
+        if isinstance(status_value, VideoStatus):
+            self.status = status_value
+        else:
+            # Convert string to enum
+            self.status = VideoStatus(status_value) if status_value else VideoStatus.UNKNOWN
+
+            # Throw error if its unknown
+            if self.status == VideoStatus.UNKNOWN:
+                raise ValueError("Video was initialized, but status was UNKNOWN. Throwing error")
+        
+    def upload_to_youtube(self, force : bool = False) -> bool:
+        """ Uploads video to youtube. Returns true if already uploaded. force overrides the already uploaded check """
+
+        # Early exit if already uploaded
+        if self.is_uploaded() and not force:
+            return True
+
+        # upload
+        youtube_data = self._context.youtube_service.upload_video(
+            video_file = self.original_path,
+            title = self.filename,
+            description = "Auto upload and clipped",
+            category_id = YouTubeCategory.GAMING,
+            privacy_status = YoutubePrivacySetting.UNLISTED
+        )
+
+        # Check if upload was successful
+        if not youtube_data or 'id' not in youtube_data:
+            # raise Exception(f"Failed to upload video: Invalid response from YouTube API")
+            return False
+
+        # unpack data
+        self.youtube_url = f"https://www.youtube.com/watch?v={youtube_data['id']}"
+        self.youtube_video_id = youtube_data['id']
+        self.upload_date = youtube_data['snippet']['publishedAt']
+        self.youtube_title = youtube_data['snippet']['title']
+        self.youtube_description = youtube_data['snippet']['description']
+        self.channel_id = youtube_data['snippet']['channelId']
+        self.channel_title = youtube_data['snippet']['channelTitle']
+        self.category_id = youtube_data['snippet']['categoryId']
+        self.privacy_status = youtube_data['status']['privacyStatus']
+
+        # Update status
+        self.status = VideoStatus.UPLOADED
+
+
+        # save changes to directory service
+        self.save()
+        
+
+    def to_dict(self) -> Dict[str, Any]:
+        """
+        Convert YouTubeUpload instance to dictionary for JSON serialization
+        
+        Returns:
+            Dictionary containing all upload data
+        """
+        return {
+            # Unique identifier
+            'video_guid': self.video_guid,
+            
+            # Original video data
+            'original_path': str(self.original_path),
+            'filename': self.filename,
+            'filesize': self.filesize,
+            'original_creation_date': self.original_creation_date,
+            
+            # Youtube video data
+            'youtube_url': self.youtube_url,
+            'youtube_video_id': self.youtube_video_id,
+            'upload_date': self.upload_date,
+            'youtube_title': self.youtube_title,
+            'youtube_description': self.youtube_description,
+            'channel_id': self.channel_id,
+            'channel_title': self.channel_title,
+            'category_id': self.category_id,
+            'privacy_status': self.privacy_status,
+            
+            # Synthetic features
+            'status': self.status.value if isinstance(self.status, VideoStatus) else self.status
+        }
+
+    
