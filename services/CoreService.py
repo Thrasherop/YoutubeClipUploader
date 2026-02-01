@@ -21,7 +21,7 @@ class CoreService:
 
         pass
 
-    def upload_selection(self) -> bool:
+    def upload_selection(self, log : bool = False) -> bool:
 
         # Fetch selection from user
         selection : FileSelection = self.file_service.select_files(
@@ -38,7 +38,7 @@ class CoreService:
         return status
 
 
-    def _upload_file_selection(self, selection : FileSelection) -> bool:
+    def _upload_file_selection(self, selection : FileSelection, log : bool = False) -> bool:
 
         # Loop through videos, uploading and updating the record as we go
         statuses : dict[str, VideoStatus] = {} # maps path to status
@@ -49,13 +49,21 @@ class CoreService:
             
             # Check if it is already uploaded
             if this_video.is_uploaded():
+                print(f"Skipping {this_video.filename}: already uploaded.", end="")
                 statuses[file_path] = this_video.status
-                continue
+            else:
+                # Upload
+                print(f"Uploading {this_video.filename}...", end="")
+                result = this_video.upload_to_youtube()
+                print(f"{"Success." if result else "Failed."}")
 
-            # Upload
-            # TODO: Organize to playlists based on game AND date
-            result = this_video.upload_to_youtube()
+            # Organize to playlists based on game AND date
+            print(f"Adding {this_video.filename} to playlists...", end="")
+            this_video.update_playlists()
+            print(f"Added {this_video.filename} to {len(statuses)} playlists.")
+
+            # Record status
             statuses[file_path] = this_video.status
 
 
-        return statuses
+        return statuses  

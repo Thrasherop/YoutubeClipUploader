@@ -1,9 +1,10 @@
 import os
 import hashlib
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Union, Dict, Any
 
+from config.config import CTIME_OFFSET_FOR_GAMERS, DEFAULT_MADE_FOR_KIDS
 from enums.YoutubeCategory import YouTubeCategory
 from enums.VideoStatus import VideoStatus
 
@@ -12,6 +13,24 @@ from objects.Context import Context
 
 
 class Video:
+
+    @staticmethod
+    def garauntee_path_object(path : Union[str, Path]) -> Path:
+
+        if type(path) == Path:
+            return path
+        else:
+            path_obj = Path(path)
+            return path_obj
+
+    @staticmethod
+    def garauntee_datetime_object(date : Union[str, datetime]) -> datetime:
+
+        if type(date) == datetime:
+            return date
+        else:
+            datetime_obj = datetime.fromisoformat(date)
+            return datetime_obj
 
     @staticmethod
     def compute_file_hash(file_path: Union[str, Path]) -> str:
@@ -47,10 +66,11 @@ class Video:
             # Create new record
 
             # Original video data
-            self.original_path : Path = video_path
+            self.original_path : Path = Video.garauntee_path_object(video_path)
             self.filename = os.path.basename(str(self.original_path))
             self.filesize = os.path.getsize(str(self.original_path)) // 1024 if os.path.exists(str(self.original_path)) else 0
-            self.original_creation_date = datetime.fromtimestamp(os.path.getctime(str(self.original_path))).isoformat() if os.path.exists(str(self.original_path)) else ""
+            # self.original_creation_date = datetime.fromtimestamp(os.path.getctime(str(self.original_path))).isoformat() if os.path.exists(str(self.original_path)) else ""
+            self.original_creation_date : datetime = Video.garauntee_datetime_object(self._get_creation_date_object())
 
             # Initialize Youtube video data with None
             self.youtube_url = None
@@ -74,6 +94,20 @@ class Video:
             # Load in record
             self._populate_from_dict(video_json)
     
+    def _get_creation_date_object(self) -> datetime:
+
+        # reference:
+        # datetime.fromtimestamp(os.path.getctime(str(self.original_path))).isoformat() if os.path.exists(str(self.original_path)) else ""
+
+        # Verify we exist
+        if not os.path.exists(str(self.original_path)):
+            raise ValueError("_get_creation_date called with a path that doesn't exist.")
+
+        time = os.path.getctime(str(self.original_path))
+        dt_time = datetime.fromtimestamp(time)
+
+        return dt_time
+
 
     def is_uploaded(self) -> bool:
 
@@ -101,10 +135,10 @@ class Video:
         self.video_guid = data.get('video_guid', "")
         
         # Original video data
-        self.original_path = data.get('original_path', "")
+        self.original_path = Video.garauntee_path_object(data.get('original_path', ""))
         self.filename = data.get('filename', "")
         self.filesize = data.get('filesize', "")  # kb
-        self.original_creation_date = data.get('original_creation_date', "")
+        self.original_creation_date = Video.garauntee_datetime_object(data.get('original_creation_date', ""))
 
         # Youtube video data
         self.youtube_url = data.get('youtube_url', "")
@@ -129,7 +163,7 @@ class Video:
             if self.status == VideoStatus.UNKNOWN:
                 raise ValueError("Video was initialized, but status was UNKNOWN. Throwing error")
         
-    def upload_to_youtube(self, force : bool = False) -> bool:
+    def upload_to_youtube(self, force : bool = False, made_for_kids : bool = DEFAULT_MADE_FOR_KIDS) -> bool:
         """ Uploads video to youtube. Returns true if already uploaded. force overrides the already uploaded check """
 
         # Early exit if already uploaded
@@ -142,7 +176,8 @@ class Video:
             title = self.filename,
             description = "Auto upload and clipped",
             category_id = YouTubeCategory.GAMING,
-            privacy_status = YoutubePrivacySetting.UNLISTED
+            privacy_status = YoutubePrivacySetting.UNLISTED,
+            made_for_kids = made_for_kids
         )
 
         # Check if upload was successful
@@ -168,6 +203,7 @@ class Video:
         # save changes to directory service
         self.save()
         
+        return True
 
     def to_dict(self) -> Dict[str, Any]:
         """
@@ -184,7 +220,7 @@ class Video:
             'original_path': str(self.original_path),
             'filename': self.filename,
             'filesize': self.filesize,
-            'original_creation_date': self.original_creation_date,
+            'original_creation_date': self.original_creation_date.isoformat(),
             
             # Youtube video data
             'youtube_url': self.youtube_url,
@@ -201,4 +237,32 @@ class Video:
             'status': self.status.value if isinstance(self.status, VideoStatus) else self.status
         }
 
-    
+    def update_playlists(self) -> bool:
+
+        # Raise error if not yet uploaded
+        if not self.is_uploaded():
+            raise FileNotFoundError("update_playlists called on non-uploaded video")
+  
+        # Grab playlists we're currently in
+        playlists = self._context.youtube_service.get_playlists_for_video(self.youtube_video_id)
+        
+        # Calculate playlist requirements
+        parent_directory_name = self.original_path.parent.name # likely to be game name
+
+        # Calculate timing
+        # CTIME_OFFSET_FOR_GAMERS = 
+        adjusted_timing = self.original_creation_date + timedelta(hours=CTIME_OFFSET_FOR_GAMERS) # account for CTIME_OFFSET_FOR_GAMERS
+        date_str = str(adjusted_timing.date())
+
+        playlists = [
+            parent_directory_name,
+            date_str
+        ]
+
+        statuses = self._context.youtube_service.set_video_playlists(
+            video_id = self.youtube_video_id,
+            playlist_names = playlists,
+            create_missing = True
+        )
+
+        return statuses

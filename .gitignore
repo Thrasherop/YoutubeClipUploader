@@ -17,6 +17,7 @@ ENV/
 .idea/
 *.swp
 *.swo
+.VSCodeCounter/
 
 # OS
 .DS_Store

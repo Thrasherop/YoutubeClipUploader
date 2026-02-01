@@ -4,7 +4,7 @@ from typing import Optional, List, Dict, Any, Union
 from filelock import FileLock
 
 from objects.Video import Video
-from config.directory_record_config import * 
+from config.config import * 
 
 class _DirectoryRecord:
 
@@ -277,5 +277,6 @@ class DirectoryRecordService:
         
         return None
 
+    
     
     
