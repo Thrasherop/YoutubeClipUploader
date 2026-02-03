@@ -2,6 +2,8 @@
 
 A Python service for managing YouTube videos and playlists using the YouTube Data API v3.
 
+Instructions from AI for me to set up:
+
 ## Features
 
 - ✅ Upload videos to YouTube
@@ -40,7 +42,7 @@ pip install -r requirements.txt
    - User support email (your email)
    - Developer contact information (your email)
 4. Click "Save and Continue" through the scopes section (no changes needed)
-5. **Add Test Users** (IMPORTANT):
+5. **Add Yourself as a Test User** (IMPORTANT TO ADD YOURSELF):
    - In the sidebar, click on **"Audience"**
    - Under "Test users" section, click **"+ ADD USERS"**
    - Add your email address(es):
