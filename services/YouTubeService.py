@@ -7,6 +7,7 @@ import os
 import pickle
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Union
+from dateutil import parser as date_parser
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
@@ -466,6 +467,34 @@ class YouTubeService:
         except HttpError as e:
             raise Exception(f"Failed to get playlists: {e}")
     
+    def get_playlist_id_by_name(self, playlist_name: str) -> Optional[str]:
+        """
+        Get the playlist ID for a playlist with an exact name match
+        
+        Args:
+            playlist_name: The exact name of the playlist to find
+        
+        Returns:
+            The playlist ID if found, None otherwise
+        
+        Raises:
+            HttpError: If retrieval fails
+        """
+        try:
+            # Get all user's playlists
+            playlists = self.get_my_playlists(max_results=150)
+            
+            # Find exact match
+            for playlist in playlists:
+                if playlist['title'] == playlist_name:
+                    return playlist['playlist_id']
+            
+            # No match found
+            return None
+        
+        except HttpError as e:
+            raise Exception(f"Failed to get playlist by name: {e}")
+    
     def get_video_info(self, video_id: str) -> Dict[str, Any]:
         """
         Get information about a specific video
@@ -686,3 +715,107 @@ class YouTubeService:
         
         except HttpError as e:
             raise Exception(f"Failed to set video playlists: {e}")
+    
+    def sort_playlist_by_description_date(self, playlist_id: str) -> Dict[str, Any]:
+        """
+        Sort a playlist by date found in video descriptions (newest first)
+        
+        Video descriptions should have a date string at the end, separated by &&&
+        Format: "Description content &&&{date string}"
+        The date string will be automatically parsed in various formats.
+        
+        Args:
+            playlist_id: The playlist ID to sort
+        
+        Returns:
+            Dictionary containing operation results:
+                - sorted_count: Number of videos successfully sorted
+                - skipped: List of video IDs that were skipped (no date found or parse error)
+                - errors: List of error messages if any
+        
+        Raises:
+            HttpError: If critical operations fail
+        """
+        try:
+            results = {
+                'sorted_count': 0,
+                'skipped': [],
+                'errors': []
+            }
+            
+            # Get all playlist items
+            playlist_items = self.get_playlist_items(playlist_id, max_results=500)
+            
+            if not playlist_items:
+                return results
+            
+            # Fetch video descriptions and extract dates
+            items_with_dates = []
+            
+            for item in playlist_items:
+                video_id = item['video_id']
+                
+                try:
+                    # Get video info including description
+                    video_info = self.get_video_info(video_id)
+                    description = video_info.get('description', '')
+                    
+                    # Extract date from description
+                    if '&&&' in description:
+                        date_string = description.split('&&&')[-1].strip()
+                        
+                        try:
+                            # Parse the date automatically
+                            date_obj = date_parser.parse(date_string)
+                            
+                            items_with_dates.append({
+                                'playlist_item_id': item['playlist_item_id'],
+                                'video_id': video_id,
+                                'date': date_obj,
+                                'title': item['title']
+                            })
+                        except (ValueError, date_parser.ParserError) as e:
+                            # Could not parse date
+                            results['skipped'].append({
+                                'video_id': video_id,
+                                'title': item['title'],
+                                'reason': f"Date parse error: {str(e)}"
+                            })
+                    else:
+                        # No date delimiter found
+                        results['skipped'].append({
+                            'video_id': video_id,
+                            'title': item['title'],
+                            'reason': "No &&& delimiter found in description"
+                        })
+                
+                except Exception as e:
+                    results['errors'].append(f"Error processing video {video_id}: {str(e)}")
+            
+            # Sort by date (newest first)
+            items_with_dates.sort(key=lambda x: x['date'], reverse=True)
+            
+            # Update positions in playlist
+            for new_position, item in enumerate(items_with_dates):
+                try:
+                    # Remove from current position
+                    self.remove_video_from_playlist(item['playlist_item_id'])
+                    
+                    # Add at new position
+                    self.add_video_to_playlist(
+                        playlist_id=playlist_id,
+                        video_id=item['video_id'],
+                        position=new_position
+                    )
+                    
+                    results['sorted_count'] += 1
+                
+                except Exception as e:
+                    results['errors'].append(
+                        f"Failed to reorder video '{item['title']}' to position {new_position}: {str(e)}"
+                    )
+            
+            return results
+        
+        except HttpError as e:
+            raise Exception(f"Failed to sort playlist by description date: {e}")

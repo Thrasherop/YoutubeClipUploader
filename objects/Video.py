@@ -170,11 +170,13 @@ class Video:
         if self.is_uploaded() and not force:
             return True
 
+        description = f"""Auto uploaded and clipped.\n\n&&&{str(self.original_creation_date)}"""
+
         # upload
         youtube_data = self._context.youtube_service.upload_video(
             video_file = self.original_path,
             title = self.filename,
-            description = "Auto upload and clipped",
+            description = description,
             category_id = YouTubeCategory.GAMING,
             privacy_status = YoutubePrivacySetting.UNLISTED,
             made_for_kids = made_for_kids

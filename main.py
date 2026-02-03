@@ -34,7 +34,8 @@ from pprint import pprint
 def main():
 
     core = CoreService()
-    status = core.upload_selection()
+    # status = core.upload_selection()
+    status = core.sort_playlist_via_description("Overwatch 2")
 
     pprint(status)
 
